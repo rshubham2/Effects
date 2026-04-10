@@ -24,6 +24,9 @@ coverage/
 .nyc_output/
 
 middle-images/
+temp-uploads/
+temp-requests/
+public/outputs/
 ffmpeg
 ffprobe
 *.exe

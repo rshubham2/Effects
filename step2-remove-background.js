@@ -1,6 +1,6 @@
+require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const { fal } = require("@fal-ai/client");
 
 const workDir = process.argv[2] || '.';
 const OUTPUT_DIR = path.join(workDir, 'output');
@@ -11,56 +11,53 @@ if (!fs.existsSync(OUTPUT_DIR)) {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 }
 
-async function removeBackgroundWithFal(imagePath) {
-  console.log('Removing background using fal.ai Bria service...');
+async function removeBackgroundWithRemoveBg(imagePath) {
+  const apiKey = process.env.REMOVE_BG_KEY;
+  
+  if (!apiKey) {
+    throw new Error('REMOVE_BG_KEY is not set in environment variables');
+  }
+
+  console.log('Removing background using remove.bg service...');
   console.log(`Input: ${imagePath}`);
   
   try {
-    // Read the image file
-    console.log('Reading image file...');
-    const imageBuffer = fs.readFileSync(imagePath);
+    // Standard Node.js way to handle multipart/form-data for remove.bg
+    const formData = new FormData();
+    formData.append("size", "auto");
     
-    // Convert to base64 data URI
-    const base64Image = imageBuffer.toString('base64');
-    const mimeType = 'image/png';
-    const imageUrl = `data:${mimeType};base64,${base64Image}`;
-    
-    console.log('Uploading to fal.ai and processing...');
-    
-    // Call fal.ai background removal API
-    const result = await fal.subscribe("fal-ai/bria/background/remove", {
-      input: {
-        image_url: imageUrl
+    // We can use fs.openAsBlob in Node 18+
+    const fileBlob = await fs.openAsBlob(imagePath);
+    formData.append("image_file", fileBlob);
+
+    const response = await fetch("https://api.remove.bg/v1.0/removebg", {
+      method: "POST",
+      headers: { 
+        "X-Api-Key": apiKey 
       },
-      logs: true,
-      onQueueUpdate: (update) => {
-        if (update.status === "IN_PROGRESS") {
-          update.logs.map((log) => log.message).forEach(console.log);
-        }
-      },
+      body: formData,
     });
-    
-    console.log('Processing complete!');
-    console.log(`Request ID: ${result.requestId}`);
-    
-    // Download the result image
-    if (result.data && result.data.image && result.data.image.url) {
-      console.log('Downloading result image...');
-      const response = await fetch(result.data.image.url);
-      const resultBuffer = Buffer.from(await response.arrayBuffer());
-      
-      // Save the result
-      fs.writeFileSync(BG_REMOVED_IMAGE, resultBuffer);
+
+    if (response.ok) {
+      console.log('Processing complete! Downloading result...');
+      const resultData = await response.arrayBuffer();
+      fs.writeFileSync(BG_REMOVED_IMAGE, Buffer.from(resultData));
       
       console.log(`✅ Background removed successfully!`);
       console.log(`📁 Saved to: ${BG_REMOVED_IMAGE}`);
-      console.log(`📐 Image dimensions: ${result.data.image.width}x${result.data.image.height}`);
       
       return BG_REMOVED_IMAGE;
     } else {
-      throw new Error('No image URL in response');
+      const errorText = await response.text();
+      let errorDetail = response.statusText;
+      try {
+        const errorJson = JSON.parse(errorText);
+        if (errorJson.errors && errorJson.errors[0]) {
+          errorDetail = errorJson.errors[0].title;
+        }
+      } catch (e) {}
+      throw new Error(`remove.bg API Error (${response.status}): ${errorDetail}`);
     }
-    
   } catch (error) {
     console.error('❌ Background removal failed:', error.message);
     throw error;
@@ -70,13 +67,12 @@ async function removeBackgroundWithFal(imagePath) {
 console.log('🎨 Step 2: Removing background from last frame...');
 console.log(`WorkDir: ${workDir}`);
 
-removeBackgroundWithFal(INPUT_IMAGE)
+removeBackgroundWithRemoveBg(INPUT_IMAGE)
   .then(() => {
     console.log('\n✨ Step 2 complete!');
     console.log(`Next: Add thick white borders to ${BG_REMOVED_IMAGE}`);
   })
   .catch((err) => {
     console.error('❌ Step 2 failed:', err.message);
-    console.error(err);
     process.exit(1);
   });

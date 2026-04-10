@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bairan Effect - Video Automation</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="background-blobs">
+        <div class="blob blob-1"></div>
+        <div class="blob blob-2"></div>
+        <div class="blob blob-3"></div>
+    </div>
+
+    <div class="app-container">
+        <header>
+            <div class="logo">
+                <span class="gradient-text">Bairan</span> Effect
+            </div>
+            <p class="subtitle">Video template automation with freeze frame & layering</p>
+        </header>
+
+        <main>
+            <section class="card glass">
+                <div class="card-header">
+                    <h2>Create New Effect</h2>
+                </div>
+                
+                <form id="process-form">
+                    <div class="form-group">
+                        <label>Video Source (MP4/MOV)</label>
+                        <div class="drop-zone" id="video-drop-zone">
+                            <div class="drop-zone-content">
+                                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                                <span>Drag & Drop video or click to upload</span>
+                                <input type="file" id="video-file" accept="video/*" class="hidden">
+                            </div>
+                            <div class="file-preview hidden" id="video-preview">
+                                <span class="file-name"></span>
+                                <button type="button" class="remove-file">&times;</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Image Sources</label>
+                        <div class="drop-zone" id="images-drop-zone">
+                            <div class="drop-zone-content">
+                                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                                <span>Drag & Drop images or click to upload</span>
+                                <input type="file" id="images-files" accept="image/*" multiple class="hidden">
+                            </div>
+                            <div id="images-preview-container" class="preview-grid"></div>
+                        </div>
+                    </div>
+
+                    <button type="submit" id="submit-btn" class="btn-primary">
+                        <span>Generate Bairan Effect</span>
+                        <div class="loader-ring hidden"></div>
+                    </button>
+                </form>
+            </section>
+
+            <section id="status-container" class="card glass hidden">
+                <div class="card-header">
+                    <h2>Processing Status</h2>
+                </div>
+                
+                <div class="status-steps">
+                    <div class="step" data-step="1">
+                        <div class="step-icon"><div class="dot"></div></div>
+                        <div class="step-content">
+                            <h3>Processing</h3>
+                            <p>Composing final video</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="progress-message">
+                    <p id="current-status">Initializing processing...</p>
+                </div>
+            </section>
+
+            <section id="result-container" class="card glass hidden">
+                <div class="card-header">
+                    <h2>Final Result</h2>
+                </div>
+                <div class="result-video-wrapper">
+                    <video id="result-video" controls></video>
+                </div>
+                <div class="result-actions">
+                    <a id="download-link" href="#" download class="btn-primary">Download Video</a>
+                    <button id="reset-btn" class="btn-secondary">Create Another</button>
+                </div>
+            </section>
+        </main>
+
+        <footer>
+            <p>&copy; 2024 Antigravity AI - Bairan Effect Project</p>
+        </footer>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

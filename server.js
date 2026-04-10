@@ -1,3 +1,4 @@
+require('dotenv').config();
 const express = require('express');
 const { execSync, spawn } = require('child_process');
 const fs = require('fs');
@@ -5,14 +6,33 @@ const path = require('path');
 const https = require('https');
 const http = require('http');
 const FormData = require('form-data');
+const multer = require('multer');
 
 const app = express();
 app.use(express.json({ limit: '100mb' }));
+app.use(express.static('public'));
+
+// Configure multer for file uploads
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    const uploadDir = path.join(__dirname, 'temp-uploads');
+    if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+    cb(null, uploadDir);
+  },
+  filename: (req, file, cb) => {
+    cb(null, `${Date.now()}-${file.originalname}`);
+  }
+});
+const upload = multer({ storage });
 
 const FFMPEG = 'ffmpeg';
 const TEMP_BASE_DIR = 'temp-requests';
+const PUBLIC_OUTPUT_DIR = path.join(__dirname, 'public', 'outputs');
+const TEMP_UPLOAD_DIR = path.join(__dirname, 'temp-uploads');
 
 if (!fs.existsSync(TEMP_BASE_DIR)) fs.mkdirSync(TEMP_BASE_DIR, { recursive: true });
+if (!fs.existsSync(PUBLIC_OUTPUT_DIR)) fs.mkdirSync(PUBLIC_OUTPUT_DIR, { recursive: true });
+if (!fs.existsSync(TEMP_UPLOAD_DIR)) fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
 
 function downloadFile(url, dest) {
   return new Promise((resolve, reject) => {
@@ -45,8 +65,21 @@ function generateRequestId() {
 }
 
 async function uploadToStoreFile(filePath, userId) {
-  const url = process.env.PORT;
+  const url = process.env.STORAGE_URL;
   
+  if (!url || url.includes('{api_url')) {
+    console.log('Skipping remote upload (STORAGE_URL not set). Using local serving.');
+    const filename = `bairan_${Date.now()}.mp4`;
+    const destPath = path.join(PUBLIC_OUTPUT_DIR, filename);
+    fs.copyFileSync(filePath, destPath);
+    return {
+      fileUrl: `/outputs/${filename}`,
+      fileId: filename,
+      originalFilename: filename,
+      fileSize: fs.statSync(filePath).size
+    };
+  }
+
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append('file', fs.createReadStream(filePath));
@@ -92,7 +125,7 @@ function extractZip(zipPath, destDir) {
   console.log(`Extracted ${files.length} files`);
 }
 
-function runStep(stepNum, workDir) {
+function runStep(stepNum, workDir, extraEnv = {}) {
   return new Promise((resolve, reject) => {
     let scriptName;
     if (stepNum === 1) scriptName = 'step1-extract-last-frame.js';
@@ -104,7 +137,8 @@ function runStep(stepNum, workDir) {
     
     const proc = spawn('node', [scriptName, workDir], { 
       cwd: __dirname,
-      stdio: 'inherit' 
+      stdio: 'inherit',
+      env: { ...process.env, ...extraEnv }
     });
     
     proc.on('close', (code) => {
@@ -114,7 +148,21 @@ function runStep(stepNum, workDir) {
   });
 }
 
-async function processVideo(videoPath, isUrl = false, zipPath = null, zipUrl = false, userId = null, imageUrls = null) {
+async function createSlideshow(imagesDir, outputFile) {
+  console.log('Creating slideshow from images...');
+  return new Promise((resolve, reject) => {
+    const proc = spawn('node', ['create-middle-slideshow.js', imagesDir, outputFile], { 
+      cwd: __dirname,
+      stdio: 'inherit' 
+    });
+    proc.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Slideshow creation failed with code ${code}`));
+    });
+  });
+}
+
+async function processVideo(videoPath, isUrl = false, zipPath = null, zipUrl = false, userId = null, imageUrls = null, localImagePaths = null, falKey = null, removeBgKey = null) {
   const requestId = generateRequestId();
   const effectiveUserId = userId || requestId;
   const workDir = path.join(TEMP_BASE_DIR, requestId);
@@ -147,38 +195,28 @@ async function processVideo(videoPath, isUrl = false, zipPath = null, zipUrl = f
         fs.unlinkSync(tempZip);
       }
       
-      console.log('Creating slideshow from images...');
-      await new Promise((resolve, reject) => {
-        const proc = spawn('node', ['create-middle-slideshow.js', imagesDir, middleSlideshow], { 
-          cwd: __dirname,
-          stdio: 'inherit' 
-        });
-        proc.on('close', (code) => {
-          if (code === 0) resolve();
-          else reject(new Error(`Slideshow creation failed with code ${code}`));
-        });
-      });
+      await createSlideshow(imagesDir, middleSlideshow);
+    } else if (localImagePaths && localImagePaths.length > 0) {
+      console.log(`Using ${localImagePaths.length} uploaded images...`);
+      for (let i = 0; i < localImagePaths.length; i++) {
+        const srcPath = localImagePaths[i];
+        const ext = path.extname(srcPath) || '.jpg';
+        const destPath = path.join(imagesDir, `image_${String(i).padStart(3, '0')}${ext}`);
+        fs.copyFileSync(srcPath, destPath);
+      }
+      await createSlideshow(imagesDir, middleSlideshow);
     } else if (imageUrls && imageUrls.length > 0) {
       console.log(`Downloading ${imageUrls.length} images...`);
       for (let i = 0; i < imageUrls.length; i++) {
         const imageUrl = imageUrls[i];
-        const ext = path.extname(new URL(imageUrl).pathname).split('?')[0] || '.jpg';
+        const urlObj = new URL(imageUrl);
+        const ext = path.extname(urlObj.pathname).split('?')[0] || '.jpg';
         const destPath = path.join(imagesDir, `image_${String(i).padStart(3, '0')}${ext}`);
         console.log(`Downloading image ${i + 1}/${imageUrls.length}: ${imageUrl}`);
         await downloadFile(imageUrl, destPath);
       }
       
-      console.log('Creating slideshow from images...');
-      await new Promise((resolve, reject) => {
-        const proc = spawn('node', ['create-middle-slideshow.js', imagesDir, middleSlideshow], { 
-          cwd: __dirname,
-          stdio: 'inherit' 
-        });
-        proc.on('close', (code) => {
-          if (code === 0) resolve();
-          else reject(new Error(`Slideshow creation failed with code ${code}`));
-        });
-      });
+      await createSlideshow(imagesDir, middleSlideshow);
     }
     
     const tempVideo = path.join(workDir, 'input-video.mp4');
@@ -223,9 +261,6 @@ async function processVideo(videoPath, isUrl = false, zipPath = null, zipUrl = f
       });
     });
 
-    await runStep(1, workDir);
-    await runStep(2, workDir);
-    await runStep(3, workDir);
     await runStep(4, workDir);
 
     const finalVideo = path.join(outputDir, 'final-video.mp4');
@@ -257,26 +292,70 @@ async function processVideo(videoPath, isUrl = false, zipPath = null, zipUrl = f
   }
 }
 
-app.post('/process', async (req, res) => {
+app.post('/process', upload.fields([
+  { name: 'video', maxCount: 1 },
+  { name: 'images', maxCount: 20 },
+  { name: 'zip', maxCount: 1 }
+]), async (req, res) => {
   try {
-    const { videoPath, isUrl, zipPath, zipUrl, userId, imageUrls } = req.body;
+    let { videoPath, isUrl, zipPath, zipUrl, userId, imageUrls, falKey, removeBgKey } = req.body;
+    let localImagePaths = [];
+
+    // Parse imageUrls if it's coming as a JSON string from FormData
+    if (typeof imageUrls === 'string') {
+      try { imageUrls = JSON.parse(imageUrls); } catch (e) {}
+    }
+
+    // Handle uploaded video
+    if (req.files && req.files.video) {
+      videoPath = req.files.video[0].path;
+      isUrl = false;
+    }
+
+    // Handle uploaded images
+    if (req.files && req.files.images) {
+      localImagePaths = req.files.images.map(f => f.path);
+    }
+
+    // Handle uploaded zip
+    if (req.files && req.files.zip) {
+      zipPath = req.files.zip[0].path;
+      zipUrl = false;
+    }
     
     if (!videoPath) {
-      return res.status(400).json({ error: 'videoPath is required' });
+      return res.status(400).json({ error: 'video is required' });
     }
 
     console.log('\n========== NEW REQUEST ==========');
     console.log(`Video: ${videoPath}`);
     console.log(`Video Is URL: ${isUrl}`);
     console.log(`Zip: ${zipPath || 'none'}`);
-    console.log(`Zip Is URL: ${zipUrl}`);
+    console.log(`Uploaded Images: ${localImagePaths.length}`);
     console.log(`Image URLs: ${imageUrls ? imageUrls.length + ' images' : 'none'}`);
     console.log(`UserId: ${userId || 'default'}\n`);
 
-    const result = await processVideo(videoPath, isUrl, zipPath, zipUrl, userId, imageUrls);
+    const result = await processVideo(videoPath, isUrl, zipPath, zipUrl, userId, imageUrls, localImagePaths, falKey, removeBgKey);
     
+    // Clean up uploaded files after processing
+    if (req.files) {
+      Object.keys(req.files).forEach(key => {
+        req.files[key].forEach(f => {
+          if (fs.existsSync(f.path)) fs.unlinkSync(f.path);
+        });
+      });
+    }
+
     res.json(result);
   } catch (error) {
+    // Clean up on error too
+    if (req.files) {
+      Object.keys(req.files).forEach(key => {
+        req.files[key].forEach(f => {
+          if (fs.existsSync(f.path)) fs.unlinkSync(f.path);
+        });
+      });
+    }
     res.status(500).json({ 
       success: false, 
       error: error.message 
@@ -284,9 +363,10 @@ app.post('/process', async (req, res) => {
   }
 });
 
+
 app.get('/download/:filename', (req, res) => {
   const filename = req.params.filename;
-  const filepath = path.join(__dirname, 'output', filename);
+  const filepath = path.join(PUBLIC_OUTPUT_DIR, filename);
   
   if (!fs.existsSync(filepath)) {
     return res.status(404).json({ error: 'File not found' });
@@ -302,6 +382,6 @@ app.get('/status', (req, res) => {
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
+  console.log(`   Frontend available at http://localhost:${PORT}`);
   console.log(`   POST /process { "videoPath": "...", "isUrl": false, "zipPath": "..." | "imageUrls": [...] }`);
-  console.log(`   GET  /download/<filename>`);
 });
